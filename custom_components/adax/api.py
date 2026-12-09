@@ -4,6 +4,12 @@ Replaces the `adax` library's cloud client for reads and writes. That library
 allows itself one request every 30 seconds, so a button press could wait half
 a minute behind the regular poll. Adax's API doesn't need that: this client
 sends requests when they're needed and only backs off if Adax says so.
+
+Adax's API runs on two Azure App Service slots and, left alone, Azure sends
+each request to either one. The `adax-api-staging` slot lags behind (seen
+20 s+ behind, half a degree out), so a poll could undo a change that was just
+made. Every request is pinned to the current slot with Azure's routing cookie,
+and the pin is dropped if that slot ever goes away.
 """
 
 from __future__ import annotations
@@ -18,6 +24,7 @@ _LOGGER = logging.getLogger(__name__)
 
 API_URL = "https://api-1.adax.no/client-api"
 TIMEOUT = aiohttp.ClientTimeout(total=15)
+ROUTING_COOKIE = "x-ms-routing-name=slot-1"
 
 
 class AdaxError(Exception):
@@ -49,31 +56,55 @@ class AdaxCloud:
         self._password = password
         self._token: str | None = None
         self._token_lock = asyncio.Lock()
+        self._pinned = True
+
+    def _headers(self, extra: dict[str, str]) -> dict[str, str]:
+        headers = {"Accept": "application/json", **extra}
+        if self._pinned:
+            headers["Cookie"] = ROUTING_COOKIE
+        return headers
+
+    def _unpin(self, status: int) -> bool:
+        """Stop pinning if the pinned slot is gone. True if it was pinned."""
+        if not self._pinned:
+            return False
+        _LOGGER.warning(
+            "Adax's pinned server slot returned HTTP %s; using Adax's default routing",
+            status,
+        )
+        self._pinned = False
+        return True
 
     async def _get_token(self) -> str:
         async with self._token_lock:
             if self._token:
                 return self._token
-            try:
-                async with self._session.post(
-                    f"{API_URL}/auth/token",
-                    data={
-                        "grant_type": "password",
-                        "username": self._account_id,
-                        "password": self._password,
-                    },
-                    headers={"Accept": "application/json"},
-                    timeout=TIMEOUT,
-                ) as response:
-                    if response.status in (400, 401, 403):
-                        raise AdaxAuthError(
-                            "Adax rejected the account ID or API password"
-                        )
-                    if response.status != 200:
-                        raise AdaxError(f"Adax login failed: HTTP {response.status}")
-                    body = await response.json(content_type=None)
-            except (aiohttp.ClientError, TimeoutError) as err:
-                raise AdaxError(f"Couldn't reach Adax: {err}") from err
+            while True:
+                try:
+                    async with self._session.post(
+                        f"{API_URL}/auth/token",
+                        data={
+                            "grant_type": "password",
+                            "username": self._account_id,
+                            "password": self._password,
+                        },
+                        headers=self._headers({}),
+                        timeout=TIMEOUT,
+                    ) as response:
+                        if response.status == 404 and self._unpin(404):
+                            continue
+                        if response.status in (400, 401, 403):
+                            raise AdaxAuthError(
+                                "Adax rejected the account ID or API password"
+                            )
+                        if response.status != 200:
+                            raise AdaxError(
+                                f"Adax login failed: HTTP {response.status}"
+                            )
+                        body = await response.json(content_type=None)
+                        break
+                except (aiohttp.ClientError, TimeoutError) as err:
+                    raise AdaxError(f"Couldn't reach Adax: {err}") from err
             token = body.get("access_token") if isinstance(body, dict) else None
             if not isinstance(token, str) or not token:
                 raise AdaxError("Adax login returned no token")
@@ -84,19 +115,21 @@ class AdaxCloud:
         self, method: str, path: str, payload: dict[str, Any] | None = None
     ) -> Any:
         """Send a request, logging in again once if the token has expired."""
-        for attempt in (1, 2):
+        attempt = 0
+        while attempt < 2:
+            attempt += 1
             token = await self._get_token()
             try:
                 async with self._session.request(
                     method,
                     f"{API_URL}{path}",
                     json=payload,
-                    headers={
-                        "Authorization": f"Bearer {token}",
-                        "Accept": "application/json",
-                    },
+                    headers=self._headers({"Authorization": f"Bearer {token}"}),
                     timeout=TIMEOUT,
                 ) as response:
+                    if response.status == 404 and self._unpin(404):
+                        attempt -= 1
+                        continue
                     if response.status == 401 and attempt == 1:
                         self._token = None
                         continue

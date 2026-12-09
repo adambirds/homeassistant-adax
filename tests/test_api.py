@@ -5,10 +5,14 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 import pytest
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant_custom_component.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 
 from custom_components.adax.api import (
     API_URL,
+    ROUTING_COOKIE,
     AdaxAuthError,
     AdaxCloud,
     AdaxRateLimited,
@@ -96,3 +100,33 @@ async def test_rate_limited(
             [{"id": 7, "heatingEnabled": True, "targetTemperature": 20}]
         )
     assert err.value.retry_after == 12
+
+
+async def test_pins_requests_to_the_current_slot(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.post(f"{API_URL}/auth/token", json={"access_token": "t"})
+    aioclient_mock.get(f"{API_URL}/rest/v1/content/?withEnergy=1", json=CONTENT)
+    client = AdaxCloud(async_get_clientsession(hass), 1, "pw")
+    await client.rooms()
+    assert all(
+        call[3]["Cookie"] == ROUTING_COOKIE for call in aioclient_mock.mock_calls
+    )
+
+
+async def test_drops_the_pin_if_the_slot_is_gone(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    replies = iter([404, 200])
+
+    async def content(method: str, url: Any, data: Any) -> AiohttpClientMockResponse:
+        status = next(replies)
+        return AiohttpClientMockResponse(
+            method, url, status=status, json=CONTENT if status == 200 else None
+        )
+
+    aioclient_mock.post(f"{API_URL}/auth/token", json={"access_token": "t"})
+    aioclient_mock.get(f"{API_URL}/rest/v1/content/?withEnergy=1", side_effect=content)
+    client = AdaxCloud(async_get_clientsession(hass), 1, "pw")
+    assert len(await client.rooms()) == 2
+    assert "Cookie" not in aioclient_mock.mock_calls[-1][3]
