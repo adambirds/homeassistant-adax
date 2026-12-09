@@ -125,15 +125,17 @@ class AdaxCloud:
 
 
 def parse_rooms(body: dict[str, Any]) -> list[dict[str, Any]]:
-    """Convert Adax's hundredths of a degree and add up each room's devices' energy."""
+    """Convert Adax's hundredths of a degree and add up each room's energy."""
     devices = body.get("devices") or []
     rooms = []
     for raw in body.get("rooms") or []:
         room = dict(raw)
         room["targetTemperature"] = (raw.get("targetTemperature") or 0) / 100.0
         room["temperature"] = (raw.get("temperature") or 0) / 100.0
+        # As the built-in integration does: the room's own figure plus its heaters'.
         room["energyWh"] = int(
-            sum(
+            (raw.get("energyWh") or 0)
+            + sum(
                 device.get("energyWh", 0)
                 for device in devices
                 if device.get("roomId") == raw.get("id")

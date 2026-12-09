@@ -19,6 +19,7 @@ from custom_components.adax.api import (
 CONTENT: dict[str, Any] = {
     "rooms": [
         {
+            "energyWh": 6,
             "id": 7,
             "homeId": 1,
             "name": "Bedroom",
@@ -47,7 +48,7 @@ def test_parse_rooms() -> None:
     rooms = parse_rooms(CONTENT)
     assert rooms[0]["targetTemperature"] == 21.0
     assert rooms[0]["temperature"] == 19.87
-    assert rooms[0]["energyWh"] == 1234
+    assert rooms[0]["energyWh"] == 1240
     assert rooms[1]["energyWh"] == 5
 
 
