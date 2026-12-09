@@ -1,0 +1,4 @@
+pytest-homeassistant-custom-component==0.13.375
+Adax-local==0.3.0
+mypy==2.4.1
+ruff==0.17.6

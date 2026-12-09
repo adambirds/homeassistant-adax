@@ -1,0 +1,41 @@
+[project]
+name = "homeassistant-adax"
+version = "1.0.0"
+description = "Adax heaters for Home Assistant, with responsive cloud control."
+requires-python = ">=3.14"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.mypy]
+strict = true
+python_version = "3.14"
+explicit_package_bases = true
+
+[tool.ruff]
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+# Home Assistant entities declare _attr_* lists on the class.
+ignore = ["RUF012", "E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["custom_components"]
+force-sort-within-sections = true
+combine-as-imports = true
+
+[[tool.mypy.overrides]]
+# Home Assistant re-exports names through "import x as x"-less imports.
+module = "homeassistant.*"
+implicit_reexport = true
+
+[[tool.mypy.overrides]]
+module = "pytest_homeassistant_custom_component.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "adax_local.*"
+ignore_missing_imports = true
