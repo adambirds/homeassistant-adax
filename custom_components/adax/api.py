@@ -140,7 +140,12 @@ class AdaxCloud:
                         raise AdaxError(
                             f"Adax returned HTTP {response.status} for {path}"
                         )
-                    return await response.json(content_type=None)
+                    body = await response.json(content_type=None)
+                    # An expired token gets "200 null" from Adax, not a 401.
+                    if body is None and attempt == 1:
+                        self._token = None
+                        continue
+                    return body
             except (aiohttp.ClientError, TimeoutError) as err:
                 raise AdaxError(f"Couldn't reach Adax: {err}") from err
         raise AdaxAuthError("Adax rejected the login token")

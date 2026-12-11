@@ -1,5 +1,6 @@
 """The Adax cloud client."""
 
+import json
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -130,3 +131,20 @@ async def test_drops_the_pin_if_the_slot_is_gone(
     client = AdaxCloud(async_get_clientsession(hass), 1, "pw")
     assert len(await client.rooms()) == 2
     assert "Cookie" not in aioclient_mock.mock_calls[-1][3]
+
+
+async def test_logs_in_again_when_adax_answers_null(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Adax answers an expired token with 200 and a null body."""
+    replies = iter(["null", json.dumps(CONTENT)])
+
+    async def content(method: str, url: Any, data: Any) -> AiohttpClientMockResponse:
+        return AiohttpClientMockResponse(method, url, text=next(replies))
+
+    aioclient_mock.post(f"{API_URL}/auth/token", json={"access_token": "t"})
+    aioclient_mock.get(f"{API_URL}/rest/v1/content/?withEnergy=1", side_effect=content)
+    client = AdaxCloud(async_get_clientsession(hass), 1, "pw")
+    assert len(await client.rooms()) == 2
+    tokens = [c for c in aioclient_mock.mock_calls if c[1].path.endswith("/auth/token")]
+    assert len(tokens) == 2
